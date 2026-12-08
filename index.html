@@ -4,7 +4,7 @@
  #scene{position:fixed;inset:0;pointer-events:none;background:linear-gradient(#76b1d4,#dcecf5 55%,#eaf4f8)}#game{position:fixed;inset:0;background:transparent}
 </style></head><body><canvas id="scene" aria-hidden="true"></canvas><canvas id="game" aria-label="Rotate both ski controls to turn, inward to brake, parallel to accelerate." tabindex="0"></canvas><div id="hud"><span id="speed">0</span> <small>km/h</small><div id="meter"><i></i></div><span id="distance">0.000</span> <small>km</small></div><script>
 "use strict";
-const canvas=document.querySelector("canvas"),c=canvas.getContext("2d",{alpha:true}),speedUI=document.querySelector("#speed"),distanceUI=document.querySelector("#distance"),meter=document.querySelector("#meter i");
+const canvas=document.querySelector("#game"),c=canvas.getContext("2d",{alpha:true}),speedUI=document.querySelector("#speed"),distanceUI=document.querySelector("#distance"),meter=document.querySelector("#meter i");
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n)),mix=(a,b,t)=>a+(b-a)*t,rad=Math.PI/180,MAX=53*rad;
 let W,H,D,dist,x,speed,heading,camHeading,roll,air,vy,dead,reason,crash,shake,clock,total,angles,pointers,trees,ramps,nextTree,nextRamp,seed,view,particles,diverge,last=0,hudClock=0;
 const HALF=16, MAX_SPEED=37, PERIOD=680;let npcs,nextNPC,rampSerial,nextForestTree;let renderer=null,meshCache=null;
