@@ -34,7 +34,7 @@ trees=trees.filter(t=>t.z>dist-13);ramps=ramps.filter(r=>r.z+r.len>dist-12);npcs
 }
 function updateNPC(dt){for(let n of npcs){n.oldZ=n.z;n.oldX=n.x;n.z+=n.v*dt;n.x=mainX(n.z)+clamp(n.offset+2.0*Math.sin(n.z*.032+n.phase),-HALF+2,HALF-2)}}
 function rampLift(wx,z){for(let r of ramps){let p=(z-r.z)/r.len;if(p>=0&&p<=1&&Math.abs(wx-r.x)<=r.w/2)return r.h*p*p}return 0}
-function camera(){let pitch=Math.atan(slope(dist))+.32-Math.min(air*.018,.08);view={f:H*.80,cy:groundY(x,dist)+1.7+Math.max(air,rampLift(x,dist)),cs:Math.cos(pitch),sn:Math.sin(pitch),hy:1,hx:0}}
+function camera(){let pitch=Math.atan(slope(dist))+.32-Math.min(air*.018,.08);view={f:H*.80,cy:groundY(x,dist)+1.7+Math.max(air,rampLift(x,dist)),cs:Math.cos(pitch),sn:Math.sin(pitch),hy:Math.cos(camHeading),hx:Math.sin(camHeading)}}
 function cp(wx,z,wy=0){let dx=wx-x,dz=z-dist,dy=groundY(wx,z)+wy-view.cy,forward=dz*view.hy+dx*view.hx;return {u:dx*view.hy-dz*view.hx,v:dy*view.cs+forward*view.sn,d:forward*view.cs-dy*view.sn}}
 function screen(p){let s=view.f/p.d;return {x:W*.5+p.u*s,y:H*.5-p.v*s,s}}
 function project(wx,z,wy=0){let p=cp(wx,z,wy);return p.d>.25?screen(p):null}
@@ -63,7 +63,7 @@ function spray(n){for(let i=0;i<n&&particles.length<100;i++)particles.push({x:W*
 function die(why){dead=true;reason=why;crash=0;shake=.65;pointers.clear();spray(30)}
 function updateHUD(){speedUI.textContent=String(Math.round(speed*3.6));distanceUI.textContent=(total/1000).toFixed(3);meter.style.width=(speed/MAX_SPEED*100).toFixed(1)+"%"}
 function step(dt){clock+=dt;shake=Math.max(0,shake-dt*2);if(dead){crash=Math.min(1,crash+dt*2.5)}else{let l=angles[0],r=angles[1],avg=(l+r)/2,wedge=clamp((l-r)/(72*rad),0,1),outward=l< -9*rad&&r>9*rad&&r-l>36*rad;diverge=outward&&air<=0&&vy<=0?diverge+dt:0;if(diverge>.22){die("split");updateHUD();return}
-let target=clamp(avg*1.55,-1.16,1.16);if(air<.05)heading=mix(heading,target,Math.min(1,dt*2.6));camHeading=mix(camHeading,heading,Math.min(1,dt*5));roll=0;
+let target=clamp(avg*1.55,-1.16,1.16);if(air<.05)heading=mix(heading,target,Math.min(1,dt*2.6));camHeading=heading;roll=0;
 let braking=wedge*wedge*17+wedge*4,drag=isForest(x,dist)?0.25:0,accel=(1.1+3.7*slope(dist))*Math.cos(heading)-braking-.025*speed-drag;if(air<.05)speed=clamp(speed+accel*dt,0,MAX_SPEED);let prior=dist,oldX=x;dist+=speed*Math.cos(heading)*dt;x+=speed*Math.sin(heading)*dt;total+=speed*dt;
 if(air>0||vy>0){air+=vy*dt;vy-=10.7*dt;if(air<=0){air=0;vy=0;shake=.32;spray(18)}}else{for(let p of ramps){let edge=p.z+p.len;if(!p.used&&prior<edge&&dist>=edge){p.used=true;let px=mix(oldX,x,(edge-prior)/Math.max(.001,dist-prior));if(Math.abs(px-p.x)<p.w/2-.1&&speed>3){air=p.h;vy=speed*Math.cos(heading)*Math.min(.53,2*p.h/p.len);shake=.12;spray(8)}break}}}
 fill();updateNPC(dt);if(!onRun(x,dist,.05)){die("off-piste");updateHUD();return}for(let t of trees){if(!t.inside||air>=t.h)continue;let dx=x-oldX,dz=dist-prior,u=clamp(((t.x-oldX)*dx+(t.z-prior)*dz)/Math.max(.000001,dx*dx+dz*dz),0,1);if(Math.hypot(oldX+dx*u-t.x,prior+dz*u-t.z)<.95){die("tree");updateHUD();return}}if(!isForest(x,dist)&&air<1.8){for(let n of npcs){let dx0=oldX-n.oldX,dz0=prior-n.oldZ,dx1=x-n.x,dz1=dist-n.z,dx=dx1-dx0,dz=dz1-dz0,u=clamp(-(dx0*dx+dz0*dz)/Math.max(.00001,dx*dx+dz*dz),0,1);if(Math.hypot(dx0+dx*u,dz0+dz*u)<.85){die("skier");updateHUD();return}}}if(air<.1&&speed>4&&Math.random()<.35)spray(wedge>.3?3:1)}for(let p of particles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=160*dt;p.life-=dt}particles=particles.filter(p=>p.life>0);hudClock+=dt;if(hudClock>.08){updateHUD();hudClock=0}}
