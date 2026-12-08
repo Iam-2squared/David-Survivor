@@ -59,7 +59,7 @@ fillExtras();fillCoins();trees=trees.filter(t=>t.z>dist-13);ramps=ramps.filter(r
 function updateNPC(dt){for(let n of npcs){n.oldZ=n.z;n.oldX=n.x;n.z+=n.v*dt;n.x=mainX(n.z)+clamp(n.offset+2.0*Math.sin(n.z*.032+n.phase),-mainWidth(n.z)+2,mainWidth(n.z)-2)}}
 function rampCenter(r,z){return r.mega?mainX(z):r.x}
 function rampLift(wx,z){for(let r of ramps){let p=(z-r.z)/r.len;if(p>=0&&p<=1&&Math.abs(wx-rampCenter(r,z))<=r.w/2)return r.h*p*p}return 0}
-function camera(){let grade=travelGrade(x,dist,camHeading),worldY=groundY(x,dist)+1.7+Math.max(air,rampLift(x,dist)),goal=clamp(Math.atan(grade)+.13-Math.min(air*.018,.08),.08,.72);if(flight){let slope=flight.rise-2*flight.curve*flight.travel;goal=clamp(.28+Math.max(0,-slope)*.32,.16,.65)}camPitch=camPitch===null?goal:mix(camPitch,goal,.18);camY=camY===null?worldY:mix(camY,worldY,flight?.7:.55);if(dead)camY=worldY;view={f:H*(.63-.13*clamp((speed-18)/65,0,1)-(flight?.035:0)),cy:camY,cs:Math.cos(camPitch),sn:Math.sin(camPitch),hy:Math.cos(camHeading),hx:Math.sin(camHeading)}}
+function camera(){let grade=travelGrade(x,dist,camHeading),worldY=groundY(x,dist)+1.7+Math.max(air,rampLift(x,dist)),goal=clamp(Math.atan(grade)+.13-Math.min(air*.018,.08),.08,.72);if(flight){let slope=flight.rise-2*flight.curve*flight.travel;goal=clamp(.30+Math.max(0,-slope)*.28+air*.004,.22,.62)}camPitch=camPitch===null?goal:mix(camPitch,goal,.18);camY=camY===null?worldY:mix(camY,worldY,flight?.7:.55);if(dead)camY=worldY;view={f:H*(.63-.13*clamp((speed-18)/65,0,1)-(flight?.035:0)),cy:camY,cs:Math.cos(camPitch),sn:Math.sin(camPitch),hy:Math.cos(camHeading),hx:Math.sin(camHeading)}}
 function cp(wx,z,wy=0){let dx=wx-x,dz=z-dist,dy=groundY(wx,z)+wy-view.cy,forward=dz*view.hy+dx*view.hx;return {u:dx*view.hy-dz*view.hx,v:dy*view.cs+forward*view.sn,d:forward*view.cs-dy*view.sn}}
 function screen(p){let s=view.f/p.d;return {x:W*.5+p.u*s,y:H*.5-p.v*s,s}}
 function project(wx,z,wy=0){let p=cp(wx,z,wy);return p.d>.25?screen(p):null}
@@ -155,12 +155,28 @@ while(nextHazard<dist+215){let z=nextHazard,w=mainWidth(z),side=hash(Math.floor(
 items=items.filter(a=>a.z>dist-12);hazards=hazards.filter(a=>a.z>dist-20);
 }
 // Free flight: the skis control the horizontal direction; terrain contact determines landing.
+// Limit jump size, not skiing speed. No target location or automatic steering.
+const MEGA_MAX_HEIGHT=30, MEGA_MAX_DISTANCE=150;
 function flightY(f,s){return f.y0+f.rise*s-f.curve*s*s}
-function launchMega(p){let reach=clamp(speed*7.5,240,640),peak=clamp(26+speed*.38,38,115),f={start:dist,startX:x,y0:groundY(x,dist)+p.h,travel:0,rise:Math.max(.22,4*peak/reach-.45),curve:4*peak/(reach*reach),worldY:groundY(x,dist)+p.h};flight=f;air=p.h;vy=0;megaCount++;meshCache=null;notify('MEGA JUMP');
-// Optional floating gold follows the initial takeoff direction only; no steering or landing target.
-for(let i=1;i<=10;i++){let s=reach*i/13,z=dist+Math.cos(heading)*s,xx=x+Math.sin(heading)*s,alt=flightY(f,s)-groundY(xx,z);if(alt>6)coins.push({x:xx,z,air:alt,got:false,flightCoin:true})}}
-function updateFlight(prior,oldX,dt,avg){let f=flight,ds=Math.hypot(x-oldX,dist-prior),s0=f.travel,s1=s0+ds;let oldY=f.worldY,y=flightY(f,s1),surface=groundY(x,dist)+rampLift(x,dist);f.travel=s1;f.worldY=y;air=Math.max(0,y-groundY(x,dist));maxAir=Math.max(maxAir,air);
-if(y<=surface){let prevGap=oldY-groundY(oldX,prior)-rampLift(oldX,prior),gap=y-surface,u=clamp(prevGap/Math.max(.000001,prevGap-gap),0,1);x=mix(oldX,x,u);dist=mix(prior,dist,u);f.travel=mix(s0,s1,u);flight=null;air=vy=0;meshCache=null;skipMeters+=f.travel;if(!onRun(x,dist,.05)){die('off-piste');return}landingGrace=.35; if(airTrick&&Math.abs(angles[0]-angles[1])<36*rad)tricks++;airTrick=false;notify('LANDED '+Math.round(f.travel)+'m');shake=.4;pulse(35);spray(25)}
+function flightEnvelope(f,s){let t=clamp(s/f.reach,0,1);return Math.min(MEGA_MAX_HEIGHT,Math.max(0,f.lift*(1-t)+4*f.peak*t*(1-t)))}
+function flightAltitude(f,s,wx,z){return Math.min(flightY(f,s),groundY(wx,z)+flightEnvelope(f,s))}
+function launchMega(p){
+ let reach=clamp(65+speed*1.25,80,MEGA_MAX_DISTANCE),peak=clamp(14+speed*.15,16,25),grade=clamp(travelGrade(x,dist,heading),-.2,.85),lift=Math.min(p.h,MEGA_MAX_HEIGHT);
+ let f={start:dist,startX:x,y0:groundY(x,dist)+lift,travel:0,reach,peak,lift,rise:4*peak/reach-grade-lift/reach,curve:4*peak/(reach*reach),worldY:groundY(x,dist)+lift};
+ flight=f;air=lift;vy=0;megaCount++;meshCache=null;notify('MEGA JUMP');
+ for(let i=1;i<=6;i++){let s=reach*i/8,z=dist+Math.cos(heading)*s,xx=x+Math.sin(heading)*s,alt=flightAltitude(f,s,xx,z)-groundY(xx,z);if(alt>5)coins.push({x:xx,z,air:alt,got:false,flightCoin:true})}
+}
+function updateFlight(prior,oldX,dt,avg){
+ let f=flight,ds=Math.hypot(x-oldX,dist-prior),s0=f.travel,ratio=ds>0?clamp((f.reach-s0)/ds,0,1):1;
+ if(ratio<1){x=mix(oldX,x,ratio);dist=mix(prior,dist,ratio)}
+ let s1=Math.min(f.reach,s0+ds*ratio),oldY=f.worldY,y=flightAltitude(f,s1,x,dist),surface=groundY(x,dist)+rampLift(x,dist);
+ f.travel=s1;f.worldY=y;air=clamp(y-groundY(x,dist),0,MEGA_MAX_HEIGHT);maxAir=Math.max(maxAir,air);
+ if(y<=surface||s1>=f.reach-1e-6){
+  let prevGap=oldY-groundY(oldX,prior)-rampLift(oldX,prior),gap=y-surface,u=gap<0?clamp(prevGap/Math.max(.000001,prevGap-gap),0,1):1;
+  x=mix(oldX,x,u);dist=mix(prior,dist,u);f.travel=mix(s0,s1,u);flight=null;air=vy=0;meshCache=null;skipMeters+=f.travel;
+  if(onRun(x,dist,.05)){landingGrace=.35;if(airTrick&&Math.abs(angles[0]-angles[1])<36*rad)tricks++;notify('LANDED '+Math.round(f.travel)+'m');shake=.4;pulse(35);spray(25)}else landingGrace=0;
+  airTrick=false;
+ }
 }
 function swept(ax,az,bx,bz,q){let dx=bx-ax,dz=bz-az,t=clamp(((q.x-ax)*dx+(q.z-az)*dz)/Math.max(.000001,dx*dx+dz*dz),0,1);return Math.hypot(ax+dx*t-q.x,az+dz*t-q.z)}
 function updateExtras(ax,az,dt){for(let q of items)if(!q.got&&air<2.5&&swept(ax,az,x,dist,q)<2){q.got=true;grant(q.kind)}for(let q of hazards){if(q.kind===0||q.kind===1)q.z+=(q.kind===0?8:3)*dt;let w=mainWidth(q.z),off=Math.sign(q.off)*clamp(Math.abs(q.off)+Math.sin(clock*1.5+q.phase)*(q.kind===0||q.kind===3||q.kind===5?2.2:.4),4.2,Math.max(4.2,w-2));q.x=mainX(q.z)+off;if(!flight&&landingGrace<=0&&air<(q.kind===1?2.8:q.kind===4?.8:1.6)){let gap=swept(ax,az,x,dist,q);if(gap<q.r+.45){die('obstacle');return}if(gap<q.r+2&&!q.near){q.near=true;near++}}}if(course(dist).style===4&&isForest(x,dist)&&hidden===0){hidden++;notify('SECRET ROUTE')}if(clock-comboAt>3)combo=0}
@@ -207,7 +223,7 @@ function rampMesh(buf,r,o){let pieces=r.mega?20:10;for(let i=0;i<pieces;i++){let
 function boxMesh(buf,x,y,z,w,h,d,col,o){let a=[x-w,y,z-d],b=[x+w,y,z-d],cc=[x+w,y,z+d],dd=[x-w,y,z+d],e=[x-w,y+h,z-d],f=[x+w,y+h,z-d],g=[x+w,y+h,z+d],k=[x-w,y+h,z+d];quad(buf,a,b,f,e,col,o);quad(buf,b,cc,g,f,col.map(v=>v*.78),o);quad(buf,cc,dd,k,g,col,o);quad(buf,dd,a,e,k,col.map(v=>v*.87),o);quad(buf,e,f,g,k,col.map(v=>Math.min(1,v*1.14)),o)}
 function skierMesh(buf,n,o){let y=groundY(n.x,n.z),col=rgb(n.color.slice(1));for(let s of [-1,1]){boxMesh(buf,n.x+s*.15,y+.05,n.z,.075,.09,.58,rgb("253f50"),o);boxMesh(buf,n.x+s*.13,y+.14,n.z,.095,.61,.10,rgb("283f52"),o);boxMesh(buf,n.x+s*.33,y+.67,n.z,.065,.43,.085,col,o)}boxMesh(buf,n.x,y+.72,n.z,.26,.58,.15,col,o);boxMesh(buf,n.x,y+1.30,n.z,.17,.29,.17,rgb("254052"),o);boxMesh(buf,n.x,y+1.39,n.z+.17,.15,.09,.025,rgb("acd9eb"),o)}
 function shadowMesh(buf,wx,z,radius,o){let center=pt(wx,z,.08),col=rgb('c9dce7');for(let i=0;i<8;i++){let a=i*Math.PI/4,b=(i+1)*Math.PI/4;tri(buf,center,pt(wx+Math.cos(a)*radius,z+Math.sin(a)*radius*.48,.055),pt(wx+Math.cos(b)*radius,z+Math.sin(b)*radius*.48,.055),col,o)}}
-function makeMesh(o){let buf=[],start=o-30,end=o+(flight?760:370);for(let z=start;z<end;){let step=z<o+100?2.5:z<o+240?4:12,zz=z+step,m=mainX(z),mm=mainX(zz),lo=Math.min(m,mm,forestWidth(z)?forestX(z):m,forestWidth(zz)?forestX(zz):mm)-(flight?100:65),hi=Math.max(m,mm,forestWidth(z)?forestX(z):m,forestWidth(zz)?forestX(zz):mm)+(flight?100:65);if(flight){let d=z-dist,xx=x+Math.tan(clamp(heading,-1.16,1.16))*Math.max(0,d),blend=Math.max(0,1-Math.abs(d)/420);lo=Math.min(lo,mix(mainX(z),xx,blend)-65);hi=Math.max(hi,mix(mainX(z),xx,blend)+65)}lo=Math.floor(lo/2.5)*2.5;hi=Math.ceil(hi/2.5)*2.5;
+function makeMesh(o){let buf=[],start=o-30,end=o+(flight?460:370);for(let z=start;z<end;){let step=z<o+100?2.5:z<o+240?4:12,zz=z+step,m=mainX(z),mm=mainX(zz),lo=Math.min(m,mm,forestWidth(z)?forestX(z):m,forestWidth(zz)?forestX(zz):mm)-(flight?100:65),hi=Math.max(m,mm,forestWidth(z)?forestX(z):m,forestWidth(zz)?forestX(zz):mm)+(flight?100:65);if(flight){let d=z-dist,xx=x+Math.tan(clamp(heading,-1.16,1.16))*Math.max(0,d),blend=Math.max(0,1-Math.abs(d)/420);lo=Math.min(lo,mix(mainX(z),xx,blend)-65);hi=Math.max(hi,mix(mainX(z),xx,blend)+65)}lo=Math.floor(lo/2.5)*2.5;hi=Math.ceil(hi/2.5)*2.5;
 let dx=z<o+100?2.5:z<o+240?4:10;for(let wx=lo;wx<hi;wx+=dx){let w=wx+dx;let a=pt(wx,z),b=pt(w,z),cc=pt(w,zz),d=pt(wx,zz),col=snowColor(wx+dx*.5,z+step*.5),light=clamp(.98+(b[1]-a[1])*.032+(d[1]-a[1])*.019,.82,1.06);quad(buf,a,b,cc,d,col.map(v=>Math.min(1,v*light)),o)}z=zz}
 for(let t of trees)if(t.z>o-24&&t.z<o+210){if(t.z<o+115&&zone(t.z)!=='cliff')shadowMesh(buf,t.x+.7,t.z,t.h*.22,o);treeMesh(buf,t,o)}sceneryMesh(buf,o);for(let r of ramps)if(r.z+r.len>o-24&&r.z<o+210)rampMesh(buf,r,o);return new Float32Array(buf)}
 function drawBuffer(r,buffer,count){let gl=r.gl;gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.enableVertexAttribArray(r.pos);gl.enableVertexAttribArray(r.color);gl.vertexAttribPointer(r.pos,3,gl.FLOAT,false,24,0);gl.vertexAttribPointer(r.color,3,gl.FLOAT,false,24,12);gl.drawArrays(gl.TRIANGLES,0,count)}
