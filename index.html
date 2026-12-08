@@ -7,34 +7,46 @@
 const canvas=document.querySelector("#game"),c=canvas.getContext("2d",{alpha:true}),speedUI=document.querySelector("#speed"),distanceUI=document.querySelector("#distance"),meter=document.querySelector("#meter i");
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n)),mix=(a,b,t)=>a+(b-a)*t,rad=Math.PI/180,MAX=53*rad;
 let W,H,D,dist,x,speed,heading,camHeading,roll,air,vy,dead,reason,crash,shake,clock,total,angles,pointers,trees,ramps,nextTree,nextRamp,seed,view,particles,diverge,last=0,hudClock=0;
-const HALF=16, MAX_SPEED=37, PERIOD=680;let npcs,nextNPC,rampSerial,nextForestTree;let renderer=null,meshCache=null;
+const HALF=16, MAX_SPEED=37, PERIOD=680;let npcs,nextNPC,rampSerial,nextForestTree;let renderer=null,meshCache=null,brakeBlend=0;
 function resize(){W=innerWidth;H=innerHeight;D=Math.min(devicePixelRatio||1,1.75);canvas.width=Math.round(W*D);canvas.height=Math.round(H*D);c.setTransform(D,0,0,D,0,0);const scene=document.querySelector('#scene');scene.width=canvas.width;scene.height=canvas.height;if(renderer)renderer.gl.viewport(0,0,scene.width,scene.height)}
 addEventListener("resize",resize);resize();
 function rand(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
 function hash(a,b){let k=Math.imul(a|0,374761393)+Math.imul(b|0,668265263);k=Math.imul(k^(k>>>13),1274126177);return ((k^(k>>>16))>>>0)/4294967296}
-const mainNodes=[[0,0],[75,0],[175,66],[255,66],[330,125],[370,140],[515,0],[680,0]];
-const forestNodes=[[205,66],[270,45],[325,4],[380,-13],[435,4],[515,0]];
+const courses=[
+{main:[[0,0],[75,0],[175,66],[255,66],[330,125],[370,140],[515,0],[680,0]],forest:[[205,66],[270,45],[325,4],[380,-13],[435,4],[515,0]],grades:[[0,.62],[150,.62],[195,.32],[280,.32],[350,.46],[510,.46],[580,.64],[680,.62]],width:6.2},
+{main:[[0,0],[85,-35],[160,40],[235,-45],[315,32],[410,-60],[505,30],[600,-25],[680,0]],forest:[[160,40],[230,30],[300,5],[360,-30],[410,-60]],grades:[[0,.62],[90,.42],[170,.58],[260,.37],[350,.58],[460,.42],[550,.57],[680,.62]],width:5.8},
+{main:[[0,0],[85,0],[155,50],[230,100],[300,105],[375,45],[445,-45],[530,-75],[610,-38],[680,0]],forest:[[155,50],[230,28],[300,-9],[375,-33],[445,-45]],grades:[[0,.62],[75,.70],[170,.53],[255,.24],[340,.24],[450,.51],[580,.66],[680,.62]],width:7.1},
+{main:[[0,0],[90,-35],[180,-100],[270,-100],[365,-125],[455,-28],[535,28],[610,28],[680,0]],forest:[[180,-100],[250,-58],[325,-36],[390,-10],[455,-28]],grades:[[0,.62],[105,.45],[200,.35],[300,.58],[405,.70],[505,.40],[600,.35],[680,.62]],width:5.5},
+{main:[[0,0],[85,0],[165,26],[235,85],[325,85],[400,12],[480,-65],[565,-28],[680,0]],forest:[[165,26],[225,1],[280,-24],[340,-8],[400,12]],grades:[[0,.62],[115,.30],[210,.30],[295,.68],[390,.73],[480,.55],[575,.32],[680,.62]],width:7.4}
+];
 function mod(z){return ((z%PERIOD)+PERIOD)%PERIOD}
+function index(z){return Math.floor(z/PERIOD)}
+function course(z){let n=index(z);return courses[((n%courses.length)+courses.length)%courses.length]}
+function mirror(z){return Math.abs(Math.floor(index(z)/courses.length))%2?-1:1}
 function curve(nodes,p){for(let i=1;i<nodes.length;i++)if(p<=nodes[i][0]){let a=nodes[i-1],b=nodes[i],t=clamp((p-a[0])/(b[0]-a[0]),0,1);return mix(a[1],b[1],t*t*(3-2*t))}return nodes[nodes.length-1][1]}
-function mainX(z){return curve(mainNodes,mod(z))}
-function forestX(z){return curve(forestNodes,mod(z))}
-function forestWidth(z){let p=mod(z);return p<205||p>515?0:5.2+1.15*Math.sin((p-205)*.055)}
+function mainX(z){return mirror(z)*curve(course(z).main,mod(z))}
+function forestX(z){return mirror(z)*curve(course(z).forest,mod(z))}
+function forestWidth(z){let c=course(z),p=mod(z),a=c.forest[0][0],b=c.forest[c.forest.length-1][0];return p<a||p>b?0:c.width+.85*Math.sin((p-a)*.055)}
 function tracks(z){let m=mainX(z),a=[{x:m,w:HALF,forest:false}];if(forestWidth(z)>0)a.push({x:forestX(z),w:forestWidth(z),forest:true});return a}
 function onRun(wx,z,margin=0){return tracks(z).some(t=>Math.abs(wx-t.x)<=t.w+margin)}
 function isForest(wx,z){return Math.abs(wx-mainX(z))>HALF&&forestWidth(z)>0&&Math.abs(wx-forestX(z))<=forestWidth(z)}
-function slope(z){let p=mod(z);return p<175?.64:p<300?.32:p<515?.43:.62}
-function descent(z){let n=Math.floor(z/PERIOD),p=mod(z);return n*(175*.64+125*.32+215*.43+165*.62)+Math.min(p,175)*.64+clamp(p-175,0,125)*.32+clamp(p-300,0,215)*.43+clamp(p-515,0,165)*.62}
+function slope(z){let a=course(z).grades,p=mod(z);for(let i=1;i<a.length;i++)if(p<=a[i][0])return mix(a[i-1][1],a[i][1],(p-a[i-1][0])/(a[i][0]-a[i-1][0]));return a[a.length-1][1]}
+function integrateGrade(c,p){let a=c.grades,sum=0;for(let i=1;i<a.length;i++){let [z0,g0]=a[i-1],[z1,g1]=a[i],d=clamp(p-z0,0,z1-z0);sum+=g0*d+.5*(g1-g0)*d*d/(z1-z0);if(p<=z1)break}return sum}
+const drops=courses.map(c=>integrateGrade(c,PERIOD)),cycleDrop=drops.reduce((a,b)=>a+b,0);
+function descent(z){let n=index(z),cycles=Math.floor(n/courses.length),r=n-cycles*courses.length;return cycles*cycleDrop+drops.slice(0,r).reduce((a,b)=>a+b,0)+integrateGrade(course(z),mod(z))}
+
 function smooth(t){t=clamp(t,0,1);return t*t*(3-2*t)}
 function tangent(fn,z){return (fn(z+.35)-fn(z-.35))/.7}
 function baseY(z){return -descent(z)+.16*Math.sin(z*.065)+.055*Math.sin(z*.19)}
 function routeHeight(fn,wx,z){let m=tangent(fn,z),off=wx-fn(z),station=z+clamp(off,-32,32)*m/(1+m*m);return baseY(station)}
 function groundY(wx,z){let a=routeHeight(mainX,wx,z),fw=forestWidth(z);if(!fw)return a;let dM=Math.abs(wx-mainX(z)),dF=Math.abs(wx-forestX(z)),sep=Math.abs(mainX(z)-forestX(z));let weight=smooth((dM-dF+3)/6)*smooth((sep-7)/15);return mix(a,routeHeight(forestX,wx,z),weight)}
 function travelGrade(wx,z,yaw){let d=9,dx=Math.sin(yaw)*d,dz=Math.cos(yaw)*d;return (groundY(wx,z)-groundY(wx+dx,z+dz))/d}
-function reset(){meshCache=null;dist=0;x=0;speed=12;heading=0;camHeading=0;roll=0;air=0;vy=0;dead=false;reason="";crash=0;shake=0;clock=0;total=0;angles=[0,0];pointers=new Map();trees=[];ramps=[];npcs=[];nextTree=5;nextForestTree=231;nextRamp=36;nextNPC=48;rampSerial=0;seed=74197;particles=[];diverge=0;hudClock=0;fill();updateHUD()}
+function reset(){meshCache=null;brakeBlend=0;dist=0;x=0;speed=12;heading=0;camHeading=0;roll=0;air=0;vy=0;dead=false;reason="";crash=0;shake=0;clock=0;total=0;angles=[0,0];pointers=new Map();trees=[];ramps=[];npcs=[];nextTree=5;nextForestTree=160;nextRamp=36;nextNPC=48;rampSerial=0;seed=74197;particles=[];diverge=0;hudClock=0;fill();updateHUD()}
 function fill(){
-while(nextTree<dist+235){let z=nextTree;for(let t of tracks(z))for(let side of [-1,1])for(let j=0;j<3;j++){let tz=z+rand()*2.4,wx=t.x+side*(t.w+1.1+j*3.8+rand()*1.7);if(!onRun(wx,tz,1.0)&&!onRun(wx,tz-2,0.6)&&!onRun(wx,tz+2,0.6))trees.push({z:tz,x:wx,h:3.9+rand()*4.3,t:rand()})}nextTree+=3.2}
-while(nextForestTree<dist+235){let z=nextForestTree,p=mod(z),w=forestWidth(z);if(p>=249&&p<=488&&w>0){let mid=forestX(z),side=Math.floor(z/13)%2?1:-1,wx=mid+side*(1.45+rand()*Math.max(.3,w-2.75));if(isForest(wx,z)&&Math.abs(wx-mainX(z))>HALF+2&&Math.abs(wx-mainX(z-3))>HALF+1&&Math.abs(wx-mainX(z+3))>HALF+1)trees.push({z,x:wx,h:3.3+rand()*2.7,t:rand(),inside:true})}nextForestTree+=12+rand()*7}
-while(nextRamp<dist+235){let p=mod(nextRamp);if((p<57||p>535)&&p+10<PERIOD){let i=rampSerial++;ramps.push({z:nextRamp,x:mainX(nextRamp)+(i%3===0?0:i%3===1?-7:7),w:6.4,len:8,h:2.1+(i%3)*.35,i,used:false})}nextRamp+=82+rand()*35}
+while(nextTree<dist+235){let z=nextTree;for(let t of tracks(z))for(let side of [-1,1])for(let j=0;j<3;j++){let tz=z+rand()*2.4,wx=t.x+side*(t.w+1.1+j*3.8+rand()*1.7);if(!onRun(wx,tz,1.0)&&!onRun(wx,tz-2,0.6)&&!onRun(wx,tz+2,0.6)){let tall=t.forest&&j<2;trees.push({z:tz,x:wx,h:tall?10+rand()*6:3.9+rand()*4.3,t:rand(),tall,bare:tall&&rand()<.28})}}nextTree+=3.2}
+while(nextForestTree<dist+235){let z=nextForestTree,p=mod(z),w=forestWidth(z),nodes=course(z).forest;if(p>nodes[0][0]+23&&p<nodes[nodes.length-1][0]-23&&w>0){let mid=forestX(z),side=Math.floor(z/13)%2?1:-1,wx=mid+side*(2.1+rand()*Math.max(.3,w-3.7));if(isForest(wx,z)&&Math.abs(wx-mainX(z))>HALF+2&&Math.abs(wx-mainX(z-3))>HALF+1&&Math.abs(wx-mainX(z+3))>HALF+1)trees.push({z,x:wx,h:10+rand()*6,t:rand(),inside:true,tall:true,bare:rand()<.24})}nextForestTree+=16+rand()*9}
+while(nextRamp<dist+235){let z=nextRamp,p=mod(z),m=mainX(z),straight=Math.abs(tangent(mainX,z+4))<.19&&Math.abs(mainX(z+8)-m)<1.6;if(straight&&p+10<PERIOD&&!forestWidth(z+4)){let i=rampSerial++;ramps.push({z,x:m+(i%3===0?0:i%3===1?-7:7),w:6.4,len:8,h:2.1+(i%3)*.35,i,used:false})}nextRamp+=72+rand()*32}
+
 while(nextNPC<dist+235){let z=nextNPC,offset=(rand()<.5?-1:1)*(3+rand()*8);npcs.push({z,x:mainX(z)+offset,offset,phase:rand()*6.28,v:6+rand()*8,color:["#bd4a3b","#27618e","#d1a32b","#663b78"][Math.floor(rand()*4)]});nextNPC+=19+rand()*19}
 trees=trees.filter(t=>t.z>dist-13);ramps=ramps.filter(r=>r.z+r.len>dist-12);npcs=npcs.filter(n=>n.z>dist-25&&n.z<dist+220)
 }
@@ -70,9 +82,9 @@ function die(why){dead=true;reason=why;crash=0;shake=.65;pointers.clear();spray(
 function updateHUD(){speedUI.textContent=String(Math.round(speed*3.6));distanceUI.textContent=(total/1000).toFixed(3);meter.style.width=(speed/MAX_SPEED*100).toFixed(1)+"%"}
 function step(dt){clock+=dt;shake=Math.max(0,shake-dt*2);if(dead){crash=Math.min(1,crash+dt*2.5)}else{let l=angles[0],r=angles[1],avg=(l+r)/2,wedge=clamp((l-r)/(72*rad),0,1),outward=l< -9*rad&&r>9*rad&&r-l>36*rad;diverge=outward&&air<=0&&vy<=0?diverge+dt:0;if(diverge>.22){die("split");updateHUD();return}
 let target=clamp(avg*1.55,-1.16,1.16);if(air<.05)heading=mix(heading,target,Math.min(1,dt*2.6));camHeading=heading;roll=0;
-let braking=wedge*wedge*17+wedge*4,drag=isForest(x,dist)?0.25:0,accel=(1.1+3.7*clamp(travelGrade(x,dist,heading),0,.85))-braking-.025*speed-drag;if(air<.05)speed=clamp(speed+accel*dt,0,MAX_SPEED);let prior=dist,oldX=x;dist+=speed*Math.cos(heading)*dt;x+=speed*Math.sin(heading)*dt;total+=speed*dt;
+brakeBlend=mix(brakeBlend,wedge,1-Math.exp(-dt*3.2));let b=brakeBlend,drag=isForest(x,dist)?0.25:0,drive=1.1+3.7*clamp(travelGrade(x,dist,heading),0,.85)-.025*speed-drag,brakeTarget=1.35+25*(1-b)*(1-b),braking=b*(.23+.10*b)*Math.max(0,speed-brakeTarget),accel=clamp(drive*(1-b)-braking,-5.4,4.4);if(air<.05)speed=clamp(speed+accel*dt,0,MAX_SPEED);let prior=dist,oldX=x;dist+=speed*Math.cos(heading)*dt;x+=speed*Math.sin(heading)*dt;total+=speed*dt;
 if(air>0||vy>0){air+=vy*dt;vy-=10.7*dt;if(air<=0){air=0;vy=0;shake=.32;spray(18)}}else{for(let p of ramps){let edge=p.z+p.len;if(!p.used&&prior<edge&&dist>=edge){p.used=true;let px=mix(oldX,x,(edge-prior)/Math.max(.001,dist-prior));if(Math.abs(px-p.x)<p.w/2-.1&&speed>3){air=p.h;vy=speed*Math.cos(heading)*Math.min(.53,2*p.h/p.len);shake=.12;spray(8)}break}}}
-fill();updateNPC(dt);if(!onRun(x,dist,.05)){die("off-piste");updateHUD();return}for(let t of trees){if(!t.inside||air>=t.h)continue;let dx=x-oldX,dz=dist-prior,u=clamp(((t.x-oldX)*dx+(t.z-prior)*dz)/Math.max(.000001,dx*dx+dz*dz),0,1);if(Math.hypot(oldX+dx*u-t.x,prior+dz*u-t.z)<.95){die("tree");updateHUD();return}}if(!isForest(x,dist)&&air<1.8){for(let n of npcs){let dx0=oldX-n.oldX,dz0=prior-n.oldZ,dx1=x-n.x,dz1=dist-n.z,dx=dx1-dx0,dz=dz1-dz0,u=clamp(-(dx0*dx+dz0*dz)/Math.max(.00001,dx*dx+dz*dz),0,1);if(Math.hypot(dx0+dx*u,dz0+dz*u)<.85){die("skier");updateHUD();return}}}if(air<.1&&speed>4&&Math.random()<.35)spray(wedge>.3?3:1)}for(let p of particles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=160*dt;p.life-=dt}particles=particles.filter(p=>p.life>0);hudClock+=dt;if(hudClock>.08){updateHUD();hudClock=0}}
+fill();updateNPC(dt);if(!onRun(x,dist,.05)){die("off-piste");updateHUD();return}for(let t of trees){if(!t.inside||air>=t.h)continue;let dx=x-oldX,dz=dist-prior,u=clamp(((t.x-oldX)*dx+(t.z-prior)*dz)/Math.max(.000001,dx*dx+dz*dz),0,1);if(Math.hypot(oldX+dx*u-t.x,prior+dz*u-t.z)<(t.tall?1.05:.95)){die("tree");updateHUD();return}}if(!isForest(x,dist)&&air<1.8){for(let n of npcs){let dx0=oldX-n.oldX,dz0=prior-n.oldZ,dx1=x-n.x,dz1=dist-n.z,dx=dx1-dx0,dz=dz1-dz0,u=clamp(-(dx0*dx+dz0*dz)/Math.max(.00001,dx*dx+dz*dz),0,1);if(Math.hypot(dx0+dx*u,dz0+dz*u)<.85){die("skier");updateHUD();return}}}if(air<.1&&speed>4&&Math.random()<.35)spray(wedge>.3?3:1)}for(let p of particles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=160*dt;p.life-=dt}particles=particles.filter(p=>p.life>0);hudClock+=dt;if(hudClock>.08){updateHUD();hudClock=0}}
 
 function init3D(){
 const scene=document.querySelector("#scene"),gl=scene.getContext("webgl",{alpha:true,antialias:true,depth:true,premultipliedAlpha:false})||scene.getContext("experimental-webgl",{alpha:true,depth:true});
@@ -87,9 +99,14 @@ function vertex(buf,p,col,origin){buf.push(p[0],p[1],p[2]-origin,col[0],col[1],c
 function tri(buf,a,b,c,col,origin){vertex(buf,a,col,origin);vertex(buf,b,col,origin);vertex(buf,c,col,origin)}
 function quad(buf,a,b,c,d,col,origin){tri(buf,a,b,c,col,origin);tri(buf,a,c,d,col,origin)}
 function pt(wx,z,up=0){return [wx,groundY(wx,z)+up,z]}
-function snowColor(wx,z){let t=tracks(z),on=t.some(q=>Math.abs(wx-q.x)<=q.w),forest=isForest(wx,z),n=hash(Math.floor(wx/2),Math.floor(z/3)),base=on?(forest?.925:.965):.87;let k=base+(n-.5)*.022;return [k,Math.min(1,k+.025),Math.min(1,k+.047)]}
+function snowColor(wx,z){let t=tracks(z),on=t.some(q=>Math.abs(wx-q.x)<=q.w),forest=isForest(wx,z),n=hash(Math.floor(wx/2),Math.floor(z/3)),base=on?(forest?.885+.025*Math.sin(z*.22+wx*.31):.965):.87;let k=base+(n-.5)*.022;return [k,Math.min(1,k+.025),Math.min(1,k+.047)]}
 function treeMesh(buf,t,o){let base=groundY(t.x,t.z),h=t.h;function cone(y0,y1,r,col,snow){let top=[t.x,base+y1,t.z];for(let j=0;j<6;j++){let a=j*Math.PI/3,b=(j+1)*Math.PI/3,p=[t.x+r*Math.cos(a),base+y0,t.z+r*Math.sin(a)],q=[t.x+r*Math.cos(b),base+y0,t.z+r*Math.sin(b)];let shade=j<3?1:.79;tri(buf,p,q,top,col.map(v=>v*shade),o);if(snow){let A=p.map((v,i)=>mix(v,top[i],.38)),B=q.map((v,i)=>mix(v,top[i],.38));A[0]+=(A[0]-t.x)*.006;A[2]+=(A[2]-t.z)*.006;B[0]+=(B[0]-t.x)*.006;B[2]+=(B[2]-t.z)*.006;tri(buf,A,B,[top[0],top[1]+.012,top[2]],[.90*shade+.08,.95*shade+.04,.99*shade],o)}}}
-cone(0,h*.34,h*.045,rgb("70594a"),false);for(let j=0;j<4;j++)cone(h*(.15+j*.17),h*(.55+j*.15),h*(.28-j*.045),t.t>.5?rgb("32675a"):rgb("28584e"),true)}
+if(!t.tall){cone(0,h*.34,h*.045,rgb("70594a"),false);for(let j=0;j<4;j++)cone(h*(.15+j*.17),h*(.55+j*.15),h*(.28-j*.045),t.t>.5?rgb("32675a"):rgb("28584e"),true);return}
+function branch(a,b,r,col){let dx=b[0]-a[0],dz=b[2]-a[2],len=Math.hypot(dx,dz)||1,ux=-dz/len*r,uz=dx/len*r;let p=[a[0]+ux,a[1],a[2]+uz],q=[a[0]-ux,a[1],a[2]-uz],v=[a[0],a[1]+r,a[2]],w=[a[0],a[1]-r,a[2]];tri(buf,p,v,b,col,o);tri(buf,v,q,b,col,o);tri(buf,q,w,b,col,o);tri(buf,w,p,b,col,o)}
+const bark=rgb(t.bare?"75685e":"67594c");cone(0,h*.98,h*.035,bark,false);
+if(t.bare){for(let j=0;j<7;j++){let a=j*2.399+t.t*6,y=h*(.40+j*.065),r=h*(.31-j*.023),A=[t.x,base+y,t.z],B=[t.x+Math.cos(a)*r,base+y+h*.13,t.z+Math.sin(a)*r];branch(A,B,h*.013,bark);for(let k of [-1,1]){let aa=a+k*.7,bb=[B[0]+Math.cos(aa)*r*.43,B[1]+h*.08,B[2]+Math.sin(aa)*r*.43];branch(B,bb,h*.005,rgb("8b8178"))}}}
+else{for(let j=0;j<4;j++){let y=h*(.37+j*.145),r=h*(.34-j*.055),col=rgb(j%2?"32675a":"28584e");cone(y,Math.min(h,y+h*.34),r,col,true);let center=[t.x,base+y,t.z];for(let k=0;k<6;k++){let a=k*Math.PI/3,b=(k+1)*Math.PI/3;tri(buf,center,[t.x+r*Math.cos(b),base+y,t.z+r*Math.sin(b)],[t.x+r*Math.cos(a),base+y,t.z+r*Math.sin(a)],rgb("244b42"),o)}}}
+}
 function rampMesh(buf,r,o){let a=r.x-r.w/2,b=r.x+r.w/2;for(let i=0;i<10;i++){let p=i/10,q=(i+1)/10,z=r.z+r.len*p,e=r.z+r.len*q,y=r.h*p*p,k=r.h*q*q;quad(buf,pt(a,z,y),pt(b,z,y),pt(b,e,k),pt(a,e,k),rgb(i===9?"77aac2":i%2?"f2f9fc":"dbeaf2"),o);quad(buf,pt(a,z),pt(a,e),pt(a,e,k),pt(a,z,y),rgb("9abaca"),o);quad(buf,pt(b,z),pt(b,z,y),pt(b,e,k),pt(b,e),rgb("a5c5d4"),o)}let e=r.z+r.len;quad(buf,pt(a,e),pt(b,e),pt(b,e,r.h),pt(a,e,r.h),rgb("779baa"),o)}
 function boxMesh(buf,x,y,z,w,h,d,col,o){let a=[x-w,y,z-d],b=[x+w,y,z-d],cc=[x+w,y,z+d],dd=[x-w,y,z+d],e=[x-w,y+h,z-d],f=[x+w,y+h,z-d],g=[x+w,y+h,z+d],k=[x-w,y+h,z+d];quad(buf,a,b,f,e,col,o);quad(buf,b,cc,g,f,col.map(v=>v*.78),o);quad(buf,cc,dd,k,g,col,o);quad(buf,dd,a,e,k,col.map(v=>v*.87),o);quad(buf,e,f,g,k,col.map(v=>Math.min(1,v*1.14)),o)}
 function skierMesh(buf,n,o){let y=groundY(n.x,n.z),col=rgb(n.color.slice(1));for(let s of [-1,1]){boxMesh(buf,n.x+s*.15,y+.05,n.z,.075,.09,.58,rgb("253f50"),o);boxMesh(buf,n.x+s*.13,y+.14,n.z,.095,.61,.10,rgb("283f52"),o);boxMesh(buf,n.x+s*.33,y+.67,n.z,.065,.43,.085,col,o)}boxMesh(buf,n.x,y+.72,n.z,.26,.58,.15,col,o);boxMesh(buf,n.x,y+1.30,n.z,.17,.29,.17,rgb("254052"),o);boxMesh(buf,n.x,y+1.39,n.z+.17,.15,.09,.025,rgb("acd9eb"),o)}
