@@ -1,7 +1,8 @@
 {
   "version": 1,
   "include": [
-    "/api/ranking"
+    "/api/ranking",
+    "/api/play-metrics"
   ],
   "exclude": []
 }
